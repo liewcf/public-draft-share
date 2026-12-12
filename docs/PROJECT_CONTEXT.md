@@ -4,7 +4,7 @@
 
 - Project purpose: Public Draft Share is a WordPress plugin that creates secure, revocable public links for unpublished posts/pages so reviewers can view drafts without logging in.
 - Primary users: WordPress site editors/admins who need to share drafts externally.
-- The last release is 1.0.2. The working copy includes unreleased fixes and passed local testing on WordPress 7.2. The plugin header, `PDS_VERSION` and stable tag still identify 1.0.2.
+- The plugin header, `PDS_VERSION`, and stable tag identify 1.0.3. The fixes passed local testing on WordPress 7.2. The latest published release is 1.0.2.
 
 ## Architecture
 
@@ -35,7 +35,7 @@ These are security rules. Changing them needs a dated entry in `docs/DECISIONS.m
 - Auto-fix command: `composer run fix` or `phpcbf --standard=phpcs.xml.dist .`
 - POT command: `wp i18n make-pot . languages/public-draft-share.pot`
 - Run locally: copy the repo folder to `wp-content/plugins/public-draft-share/`, then activate in WP Admin or with `wp plugin activate public-draft-share`.
-- Package command: `git archive --format=zip --prefix=public-draft-share/ -o public-draft-share-1.0.2.zip v1.0.2` (run against the release tag; `.gitattributes` `export-ignore` keeps dev files and `docs/` out; the prefix gives WordPress the correct plugin folder).
+- Package command: `git archive --format=zip --prefix=public-draft-share/ -o public-draft-share-1.0.3.zip v1.0.3` (run against the release tag; `.gitattributes` `export-ignore` keeps dev files and `docs/` out; the prefix gives WordPress the correct plugin folder).
 - On an isolated local install with external integrations disconnected, run `PDS_TEST=1 wp eval-file wp-content/plugins/public-draft-share/tests/regression.php` from the WordPress root. See `README.md`. Repeat the editor, HTTP and multisite checks separately.
 - Compatibility check: on 2026-05-26, version 1.0.1 passed a disposable Docker smoke test on WordPress 7.0 with PHP 8.3 and MySQL 8.4. On 2026-10-09, the 1.0.2 code passed Docker QA on WordPress 7.1.3 with PHP 8.3 and MySQL 8.4 (19 regression + 20 follow-up checks).
 - On 2026-12-12, the corrected source passed the editor and HTTP checks on WordPress 7.2 with PHP 7.4, 8.4 and 8.6 and on 7.1.3 with PHP 8.4. The WP-CLI suite and both permalink header checks also passed on 5.8, 6.0 and 6.1 with PHP 7.4. See `docs/CHANGELOG_WORK.md` for scope and limits.

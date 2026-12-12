@@ -4,7 +4,7 @@ Tags: preview, share, draft, link, private
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.2
+Stable tag: 1.0.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -37,6 +37,9 @@ Yes. Click “Disable” in the meta box. If WordPress cannot confirm removal, t
 = Does this affect SEO? =
 The shared page sends `X-Robots-Tag: noindex, nofollow` headers to discourage indexing. Your theme renders the content.
 
+= What happens if I roll back to 1.0.2? =
+Links created in 1.0.3 stop working on 1.0.2. Restore 1.0.3 to use those links again if they’re still valid.
+
 = What happens on uninstall? =
 Uninstall removes the plugin’s tokens, expiry dates, version history, scheduled purges and rewrite setting on every site. Deactivation keeps links for later reactivation.
 
@@ -44,6 +47,15 @@ Uninstall removes the plugin’s tokens, expiry dates, version history, schedule
 1. Meta box with create/disable controls
 
 == Changelog ==
+
+= 1.0.3 =
+* The plugin checks the saved expiry before showing a new link. The editor warns you if a link may still work after you click Disable.
+* Editors who can’t share a post no longer see its existing link or sharing controls.
+* Shared previews preserve the site’s existing Content Security Policy headers. The plugin now sends privacy headers for previews on older supported versions of WordPress.
+* The editor shows the expiry in the site’s time zone, restores the default after you disable a link, and tells you when to copy a link manually.
+* You can preview posts with custom editorial statuses. Save a draft before creating a link.
+* Disabling a timed link clears its scheduled cache purge even if the preview path has changed. Uninstall removes share data and scheduled purges on every site in a network.
+* Tested with WordPress 7.2.
 
 = 1.0.2 =
 * Fix: Visitors with a valid share link now pass read-permission checks for the shared post, so themes and plugins that call `current_user_can( 'read_post' )` show it correctly.

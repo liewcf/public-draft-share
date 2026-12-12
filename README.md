@@ -48,7 +48,7 @@ The plugin uses your site’s permalink settings. Treat both pretty and plain li
 
 ### Upgrading and rolling back
 
-Existing links keep their deadlines. Newly created links store the token and deadline together. If you roll back to 1.0.2, these newer links return 404 until you restore the updated plugin. Integrations should use `PDS\Core::instance()->get_share_url( $post_id )` to retrieve a link. The raw metadata is internal.
+Existing links keep their deadlines. Version 1.0.3 stores each new token with its deadline. If you roll back to 1.0.2, links created in 1.0.3 return 404. Restoring 1.0.3 makes those links work again if they’re still valid. Integrations should use `PDS\Core::instance()->get_share_url( $post_id )` to retrieve a link. The raw metadata is internal.
 
 ## Available Filters
 
@@ -189,7 +189,7 @@ PDS_TEST=1 wp eval-file wp-content/plugins/public-draft-share/tests/regression.p
 - Package ZIP from a release tag (adjust version as needed). `.gitattributes` `export-ignore` rules keep dev files out, and the `public-draft-share/` prefix makes WordPress install it into the right plugin folder.
 
 ```bash
-git archive --format=zip --prefix=public-draft-share/ -o public-draft-share-1.0.2.zip v1.0.2
+git archive --format=zip --prefix=public-draft-share/ -o public-draft-share-1.0.3.zip v1.0.3
 ```
 
 ### Coding Style & Conventions

@@ -5,7 +5,7 @@
 - [ ] Optional cache integrations: consider Cloudflare and host-specific purge hooks behind explicit filters.
 - [ ] For cache-dependent installations, verify disable, expiry and publish through the configured cache layer. Local tests check purge targets and hook dispatch only.
 - [ ] CI/static-analysis improvements: consider PHPStan with a baseline, Composer cache in CI, and ESLint for `assets/admin.js`.
-- [ ] Before a release, rerun the WP-CLI regression checks and test the exact release ZIP. Bump versions separately when preparing a release.
+- [ ] Before publishing 1.0.3, rerun the WP-CLI regression checks and test the exact ZIP built from the release tag.
 
 ## Manual QA Checklist
 
@@ -17,7 +17,7 @@
 
 ## Recently Completed / Historical
 
-- [x] 2026-12-12 fixed the audit findings in the working copy. Verified link storage, privacy headers, permissions, both editors, cache targets, 101-site cleanup and performance. Updated `Tested up to` to 7.2. Release preparation remains separate.
+- [x] 2026-12-12 fixed the audit findings and prepared version 1.0.3. Verified link storage, privacy headers, permissions, both editors, cache targets, 101-site cleanup, and performance. Updated `Tested up to` to 7.2.
 
 - [x] 2026-10-09 released 1.0.2: tag `v1.0.2`, GitHub release with `public-draft-share-1.0.2.zip` (SHA256 `75f592f2…5f1741`, installed and smoke-tested on WP 7.1.3 before tagging); OpenSpec change archived into `openspec/specs/share-link-access/`.
 

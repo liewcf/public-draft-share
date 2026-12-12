@@ -1,5 +1,10 @@
 # Work Changelog
 
+## 2026-12-12 (version 1.0.3)
+
+- Bumped the plugin header, `PDS_VERSION`, the stable tag, and the translation template to 1.0.3. Added the changelog entry and updated the rollback notes and packaging examples.
+- Kept `Tested up to` at 7.2 and the minimum requirements at WordPress 5.8 and PHP 7.4. Tagging and publication remain separate steps.
+
 ## 2026-12-12 (unreleased fixes and WordPress 7.2 verification)
 
 - Fixed share creation, replacement and revocation when metadata writes fail or overlap. New tokens bind to their deadline. Existing valid links work without migration. A rollback to 1.0.2 temporarily disables links created with the corrected code.

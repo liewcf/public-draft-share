@@ -14,7 +14,7 @@
 - Lint PHP: `phpcs -s --standard=phpcs.xml.dist .`
 - Auto‑fix: `phpcbf --standard=phpcs.xml.dist .`
 - Update POT: `wp i18n make-pot . languages/public-draft-share.pot`
-- Package ZIP (from the release tag; dev files excluded via `.gitattributes` `export-ignore`): `git archive --format=zip --prefix=public-draft-share/ -o public-draft-share-1.0.2.zip v1.0.2`
+- Package ZIP (from the release tag; dev files excluded via `.gitattributes` `export-ignore`): `git archive --format=zip --prefix=public-draft-share/ -o public-draft-share-1.0.3.zip v1.0.3`
 
 ## Coding Style & Naming Conventions
 - **PHP**: WordPress‑Core/Docs/Extra per `phpcs.xml.dist`; target PHP 7.4+. Indent with tabs (WPCS default). Use escaping helpers and WP APIs.
