@@ -36,7 +36,7 @@ class Core {
 	/**
 	 * Current request context when a valid token is present.
 	 *
-	 * @var array{post_id:int,token:string}|null
+	 * @var array{post_id:int}|null
 	 */
 	private $pds_ctx = null;
 
@@ -63,7 +63,8 @@ class Core {
 	private function __construct() {
 		add_action( 'init', array( $this, 'add_rewrite_rules' ) );
 		add_filter( 'query_vars', array( $this, 'add_query_vars' ) );
-		add_action( 'send_headers', array( $this, 'maybe_no_cache_headers' ) );
+		// Inspect all policies set by ordinary send_headers callbacks first.
+		add_action( 'send_headers', array( $this, 'maybe_no_cache_headers' ), PHP_INT_MAX );
 		add_action( 'wp_head', array( $this, 'add_noindex_meta' ), 1 );
 		add_action( 'parse_request', array( $this, 'detect_pds_request' ) );
 		add_action( 'pre_get_posts', array( $this, 'shape_main_query' ) );
@@ -128,21 +129,51 @@ class Core {
 	}
 
 	/**
-	 * Get the current share URL if token exists and not expired.
+	 * Read the original token format or a token bound to its intended deadline.
+	 *
+	 * Legacy tokens never contain a colon. A new record and its separate expiry
+	 * must agree, even if two editors' writes overlap. Keep the original deadline
+	 * available for purging expired or inconsistent records.
 	 *
 	 * @param int $post_id Post ID.
-	 * @return string|null URL or null.
+	 * @return array{record:string,token:string,expires:int,active:bool}|null Share data.
 	 */
-	public function get_share_url( int $post_id ): ?string {
-		$token = get_post_meta( $post_id, self::META_TOKEN, true );
-		if ( ! $token ) {
+	private function read_share( int $post_id ): ?array {
+		$records = get_post_meta( $post_id, self::META_TOKEN, false );
+		if ( ! is_array( $records ) || 1 !== count( $records ) || ! is_string( $records[0] ) ) {
 			return null;
 		}
-		$expires = (int) get_post_meta( $post_id, self::META_EXPIRES, true );
-		if ( $expires && time() > $expires ) {
-			return null; // Expired.
+		$dates  = get_post_meta( $post_id, self::META_EXPIRES, false );
+		$expiry = $dates[0] ?? '';
+		$token  = $records[0];
+		if ( 0 === strpos( $token, 'v2:' ) ) {
+			list( , $expiry, $token ) = array_pad( explode( ':', $token, 3 ), 3, '' );
 		}
-		return $this->build_versioned_share_url( $post_id, (string) $token );
+		if ( ! preg_match( '/^[A-Za-z0-9\-_=]{1,128}$/D', $token ) ) {
+			return null;
+		}
+		$valid = is_string( $expiry ) && (string) (int) $expiry === $expiry && array( $expiry ) === $dates;
+		return array(
+			'record'  => $records[0],
+			'token'   => $token,
+			'expires' => (int) $expiry,
+			'active'  => $valid && ( '0' === $expiry || (int) $expiry > time() ),
+		);
+	}
+
+	/**
+	 * Get the active share URL, optionally for a specific creation operation.
+	 *
+	 * @param int         $post_id Post ID.
+	 * @param string|null $issued  Token just issued by this caller.
+	 * @return string|null URL or null.
+	 */
+	public function get_share_url( int $post_id, ?string $issued = null ): ?string {
+		$share = $this->read_share( $post_id );
+		if ( ! $share || ! $share['active'] || ( null !== $issued && ! hash_equals( $share['token'], $issued ) ) ) {
+			return null;
+		}
+		return $this->build_versioned_share_url( $post_id, $share['token'] );
 	}
 
 	/**
@@ -189,11 +220,10 @@ class Core {
 	 * version, and every version remembered while this token was active.
 	 *
 	 * @param int    $post_id Post ID.
-	 * @param string $token   Token.
+	 * @param string $raw     Original URL without a version.
 	 * @return string[] URLs.
 	 */
-	private function get_share_url_variants( int $post_id, string $token ): array {
-		$raw      = $this->build_share_url_raw( $post_id, $token );
+	private function get_share_url_variants( int $post_id, string $raw ): array {
 		$versions = (array) get_post_meta( $post_id, self::META_VERSIONS, true );
 		$versions = array_merge( $versions, array( $this->get_current_version( $post_id ) ) );
 		$urls     = array( $raw );
@@ -209,9 +239,10 @@ class Core {
 	 * @param int $post_id Post ID.
 	 */
 	private function purge_share_link( int $post_id ): void {
-		$token = get_post_meta( $post_id, self::META_TOKEN, true );
-		if ( $token ) {
-			$this->purge_urls( $this->get_share_url_variants( $post_id, (string) $token ) );
+		$share = $this->read_share( $post_id );
+		if ( $share ) {
+			$raw = $this->build_share_url_raw( $post_id, $share['token'] );
+			$this->purge_urls( $this->get_share_url_variants( $post_id, $raw ) );
 		}
 	}
 
@@ -225,7 +256,7 @@ class Core {
 	 */
 	public function remember_version( $post_id ): void {
 		$post_id = (int) $post_id;
-		if ( ! get_post_meta( $post_id, self::META_TOKEN, true ) ) {
+		if ( empty( $this->read_share( $post_id )['active'] ) ) {
 			return;
 		}
 		$ver = $this->get_current_version( $post_id );
@@ -286,47 +317,208 @@ class Core {
 	}
 
 	/**
+	 * A new link must work for a visitor without the editor's password cookie.
+	 *
+	 * @param \WP_Post $post Post to share.
+	 * @return bool Whether a link may be created for the saved post.
+	 */
+	public function can_create_link( \WP_Post $post ): bool {
+		return 'publish' !== $post->post_status && $this->is_shareable( $post, true );
+	}
+
+	/**
+	 * Apply the same post-type, status and password rules to both paths.
+	 *
+	 * @param \WP_Post $post     Saved post.
+	 * @param bool     $creating Whether the editor is requesting a new link.
+	 * @return bool Whether this post can be shared.
+	 */
+	private function is_shareable( \WP_Post $post, bool $creating = false ): bool {
+		$type = get_post_type_object( $post->post_type );
+		if ( ! $type || ! $type->public || 'attachment' === $post->post_type
+			|| ! get_post_status_object( $post->post_status )
+			|| in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+			return false;
+		}
+		$protected = $creating ? '' !== $post->post_password : post_password_required( $post );
+		return ! $protected || apply_filters( 'pds_allow_passworded', false, $post );
+	}
+
+	/**
 	 * Create (or replace) a share link and set expiry.
 	 *
 	 * @param int $post_id    Post ID.
 	 * @param int $expires_ts Expiry timestamp (0 for never).
-	 * @return string Token.
+	 * @return string Stored token, or an empty string on failure.
 	 */
 	public function set_share_link( int $post_id, int $expires_ts = 0 ): string {
-		// Unschedule any existing purge event.
-		$this->unschedule_purge( $post_id );
-
-		// Purge old URL variants first if any (build from stored meta even if expired).
-		$this->purge_share_link( $post_id );
-		delete_post_meta( $post_id, self::META_VERSIONS );
-
-		$token = $this->generate_token( 32 );
-		update_post_meta( $post_id, self::META_TOKEN, $token );
-		update_post_meta( $post_id, self::META_EXPIRES, absint( $expires_ts ) );
-
-		// Schedule cache purge at expiry time if set.
-		if ( $expires_ts > 0 ) {
-			$new_url = $this->build_share_url_raw( $post_id, $token );
-			wp_schedule_single_event( $expires_ts, 'pds_purge_expired_url', array( $new_url, $post_id ) );
+		$post = get_post( $post_id );
+		if ( $post_id <= 0 || ! $post || ! $this->can_create_link( $post ) || ( $expires_ts && $expires_ts <= time() ) ) {
+			return '';
 		}
 
-		return $token;
+		// Never change a deadline while a previous token can still use it.
+		$token = $this->generate_token();
+		if ( ! $this->retire_token( $post_id ) || ! $this->store_expiry( $post_id, $expires_ts ) ) {
+			return '';
+		}
+
+		// One record binds the opaque bearer to its intended lifetime.
+		$record = 'v2:' . $expires_ts . ':' . $token;
+		$added  = add_post_meta( $post_id, self::META_TOKEN, $record, true );
+		if ( ! $added ) {
+			return '';
+		}
+
+		$scheduled = false;
+		if ( $expires_ts ) {
+			$args      = array( $this->build_share_url_raw( $post_id, $token ), $post_id );
+			$scheduled = $this->schedule_purge( $post_id, $record, $expires_ts, $args );
+		}
+		// Also recheck after a custom scheduler and after a concurrent publish.
+		wp_cache_delete( $post_id, 'posts' );
+		$post = get_post( $post_id );
+		if ( ( ! $expires_ts || $scheduled ) && $post && $this->can_create_link( $post ) && $this->owns_share( $post_id, $record ) ) {
+			return $token;
+		}
+
+		// Roll back only this insert, never another editor's successful record.
+		if ( is_int( $added ) ) {
+			delete_metadata_by_mid( 'post', $added );
+		}
+		if ( $this->owns_share( $post_id, $record ) ) {
+			update_post_meta( $post_id, self::META_EXPIRES, 1 );
+		}
+		if ( $scheduled ) {
+			$this->cancel_purge( $post_id, $expires_ts, $args );
+		}
+		return '';
 	}
 
 	/**
-	 * Disable a share link and purge caches.
+	 * Persist one deadline, compensating for WordPress's check-then-insert race.
+	 * Called only once any previous token has been retired.
 	 *
 	 * @param int $post_id Post ID.
+	 * @param int $expires Intended deadline.
+	 * @return bool Whether the sole deadline matches.
 	 */
-	public function disable_share_link( int $post_id ): void {
-		// Unschedule any purge event.
-		$this->unschedule_purge( $post_id );
+	private function store_expiry( int $post_id, int $expires ): bool {
+		$previous = get_post_meta( $post_id, self::META_EXPIRES, false );
+		$expected = array( (string) $expires );
+		if ( $expected === $previous ) {
+			return true;
+		}
+		if ( count( $previous ) > 1 ) {
+			// An interrupted first insert can leave orphaned duplicate deadlines.
+			if ( ! delete_post_meta( $post_id, self::META_EXPIRES ) ) {
+				return false;
+			}
+			$previous = array();
+		}
 
-		// Build URLs from stored token even if expired to ensure cache purge.
-		$this->purge_share_link( $post_id );
-		delete_post_meta( $post_id, self::META_TOKEN );
+		$added = false;
+		if ( $previous ) {
+			update_post_meta( $post_id, self::META_EXPIRES, $expires, $previous[0] );
+		} else {
+			$added = add_post_meta( $post_id, self::META_EXPIRES, $expires, true );
+			if ( ! $added ) {
+				return false;
+			}
+		}
+		if ( get_post_meta( $post_id, self::META_EXPIRES, false ) === $expected ) {
+			return true;
+		}
+		if ( is_int( $added ) ) {
+			delete_metadata_by_mid( 'post', $added );
+		}
+		return false;
+	}
+
+	/**
+	 * Check ownership without relying on this request's earlier metadata cache.
+	 *
+	 * @param int    $post_id Post ID.
+	 * @param string $record  Exact record this operation wrote.
+	 * @return bool Whether this is still the active share.
+	 */
+	private function owns_share( int $post_id, string $record ): bool {
+		wp_cache_delete( $post_id, 'post_meta' );
+		$share = $this->read_share( $post_id );
+		return $share && $share['record'] === $record && $share['active'];
+	}
+
+	/**
+	 * Avoid writing a superseded cron snapshot over another editor's new job.
+	 * The temporary filter runs just before core commits this particular event.
+	 *
+	 * @param int    $post_id Post ID.
+	 * @param string $record  Exact record this operation wrote.
+	 * @param int    $expires Scheduled time.
+	 * @param array  $args    Original purge arguments.
+	 * @return bool Whether the schedule was accepted.
+	 */
+	private function schedule_purge( int $post_id, string $record, int $expires, array $args ): bool {
+		$guard = function ( $event ) use ( $post_id, $record, $args ) {
+			if ( ! $event || 'pds_purge_expired_url' !== $event->hook || $event->args !== $args ) {
+				return $event;
+			}
+			return $this->owns_share( $post_id, $record ) ? $event : false;
+		};
+		add_filter( 'schedule_event', $guard, PHP_INT_MAX );
+		try {
+			return wp_schedule_single_event( $expires, 'pds_purge_expired_url', $args );
+		} finally {
+			remove_filter( 'schedule_event', $guard, PHP_INT_MAX );
+		}
+	}
+
+	/**
+	 * Revoke a token before removing its purge job or version history.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return bool Whether the old token and cleanup are complete.
+	 */
+	private function retire_token( int $post_id ): bool {
+		$share = $this->read_share( $post_id );
+		if ( $share ) {
+			$raw  = $this->build_share_url_raw( $post_id, $share['token'] );
+			$urls = $this->get_share_url_variants( $post_id, $raw );
+			if ( ! delete_post_meta( $post_id, self::META_TOKEN, $share['record'] ) || metadata_exists( 'post', $post_id, self::META_TOKEN ) ) {
+				return false;
+			}
+			$event = $share['expires'] ? $this->get_purge_event( $post_id, $share['token'], $raw, $share['expires'] ) : false;
+			if ( $event && $raw !== $event->args[0] ) {
+				$urls = array_merge( $urls, $this->get_share_url_variants( $post_id, $event->args[0] ) );
+			}
+			$this->purge_urls( $urls );
+			if ( $event && ! $this->cancel_purge( $post_id, $event->timestamp, $event->args ) ) {
+				return false;
+			}
+		} elseif ( metadata_exists( 'post', $post_id, self::META_TOKEN ) || ! $this->retry_purge( $post_id ) ) {
+			return false;
+		}
+		if ( metadata_exists( 'post', $post_id, self::META_TOKEN ) ) {
+			return false;
+		}
+		if ( metadata_exists( 'post', $post_id, self::META_VERSIONS ) ) {
+			delete_post_meta( $post_id, self::META_VERSIONS );
+		}
+		return ! metadata_exists( 'post', $post_id, self::META_VERSIONS );
+	}
+
+	/**
+	 * Disable a share link. Retrying an already completed removal is safe.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return bool Whether revocation and cleanup succeeded.
+	 */
+	public function disable_share_link( int $post_id ): bool {
+		if ( ! $this->retire_token( $post_id ) ) {
+			return false;
+		}
 		delete_post_meta( $post_id, self::META_EXPIRES );
-		delete_post_meta( $post_id, self::META_VERSIONS );
+		return ! metadata_exists( 'post', $post_id, self::META_EXPIRES );
 	}
 
 	// ===== Frontend handling =====.
@@ -354,69 +546,41 @@ class Core {
 	 */
 	public function detect_pds_request( \WP $wp ): void {
 		$qv = $wp->query_vars;
-		if ( empty( $qv[ self::QUERY_VAR ] ) ) {
+		if ( ! isset( $qv[ self::QUERY_VAR ] ) ) {
 			return;
 		}
-		$token_raw = (string) $qv[ self::QUERY_VAR ];
+		$token_raw = $qv[ self::QUERY_VAR ];
 		// Reject tokens over 128 chars to reduce overhead from pathological inputs.
-		if ( strlen( $token_raw ) > 128 ) {
+		if ( ! is_string( $token_raw ) || strlen( $token_raw ) > 128 ) {
 			$this->pds_error = 'invalid';
 			return;
 		}
 		// Constrain to base64url charset we generate: A‑Z, a‑z, 0‑9, '-', '_', '='.
-		if ( ! preg_match( '/^[A-Za-z0-9\-_=]+$/', $token_raw ) ) {
+		if ( ! preg_match( '/^[A-Za-z0-9\-_=]+$/D', $token_raw ) ) {
 			$this->pds_error = 'invalid';
 			return;
 		}
-		$token   = $token_raw;
-		$post_id = isset( $qv[ self::QUERY_VAR_POST ] ) ? absint( $qv[ self::QUERY_VAR_POST ] ) : 0;
+		$post_id = filter_var( $qv[ self::QUERY_VAR_POST ] ?? 0, FILTER_VALIDATE_INT, array( 'options' => array( 'min_range' => 1 ) ) );
 		if ( ! $post_id ) {
 			$this->pds_error = 'invalid';
 			return;
 		}
 		$post = get_post( $post_id );
-		if ( ! $post ) {
+		if ( ! $post || ! $this->is_shareable( $post ) ) {
 			$this->pds_error = 'invalid';
 			return;
 		}
 
-		// Trashed posts, auto-drafts, and revisions/attachments keep their meta
-		// but must never be reachable through a share link.
-		if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+		$share = $this->read_share( $post_id );
+		if ( ! $share || ! hash_equals( $share['token'], $token_raw ) ) {
 			$this->pds_error = 'invalid';
 			return;
 		}
-
-		// Check if post type is public.
-		$pt = get_post_type_object( $post->post_type );
-		if ( ! $pt || empty( $pt->public ) ) {
-			$this->pds_error = 'invalid';
-			return;
-		}
-
-		// By default, reject password-protected posts unless filter allows.
-		if ( post_password_required( $post ) ) {
-			$allow_passworded = apply_filters( 'pds_allow_passworded', false, $post );
-			if ( ! $allow_passworded ) {
-				$this->pds_error = 'invalid';
-				return;
-			}
-		}
-
-		$stored = (string) get_post_meta( $post_id, self::META_TOKEN, true );
-		if ( empty( $stored ) || ! hash_equals( (string) $stored, $token ) ) {
-			$this->pds_error = 'invalid';
-			return;
-		}
-		$expires = (int) get_post_meta( $post_id, self::META_EXPIRES, true );
-		if ( $expires && time() > $expires ) {
+		if ( ! $share['active'] ) {
 			$this->pds_error = 'expired';
 			return;
 		}
-		$this->pds_ctx = array(
-			'post_id' => $post_id,
-			'token'   => $token,
-		);
+		$this->pds_ctx = array( 'post_id' => $post_id );
 	}
 
 	// Shape the main query to load the target post via the template loader.
@@ -434,11 +598,16 @@ class Core {
 		}
 		$post_id = (int) $this->pds_ctx['post_id'];
 		$post    = get_post( $post_id );
+		if ( ! $post ) {
+			$this->pds_error = 'invalid';
+			$this->pds_ctx   = null;
+			return;
+		}
 
-		// Shape variables for a single post view.
+		// WP_Query requires an explicit status for non-public editorial posts.
 		$q->set( 'p', $post_id );
-		$q->set( 'post_type', 'any' );
-		$q->set( 'post_status', array( 'draft', 'pending', 'future', 'private', 'publish' ) );
+		$q->set( 'post_type', $post->post_type );
+		$q->set( 'post_status', array( $post->post_status ) );
 		$q->set( 'posts_per_page', 1 );
 		$q->set( 'ignore_sticky_posts', true );
 
@@ -459,7 +628,7 @@ class Core {
 
 		// Singular flags.
 		$q->is_singular = true;
-		if ( $post && 'page' === $post->post_type ) {
+		if ( 'page' === $post->post_type ) {
 			$q->is_page   = true;
 			$q->is_single = false;
 		} else {
@@ -575,8 +744,8 @@ class Core {
 	 * Send strong no-cache headers on valid PDS views.
 	 */
 	public function maybe_no_cache_headers(): void {
-		$token = get_query_var( self::QUERY_VAR );
-		if ( ! empty( $token ) ) {
+		// Before WordPress 6.1, send_headers runs before the main query.
+		if ( $this->pds_ctx ) {
 			$this->send_strong_no_cache_headers();
 			$this->send_security_headers();
 			header( 'X-Robots-Tag: noindex, nofollow', true );
@@ -587,8 +756,7 @@ class Core {
 	 * Add noindex meta tag in wp_head for PDS views (backup if headers stripped).
 	 */
 	public function add_noindex_meta(): void {
-		$token = get_query_var( self::QUERY_VAR );
-		if ( ! empty( $token ) ) {
+		if ( $this->pds_ctx ) {
 			echo '<meta name="robots" content="noindex,nofollow">' . "\n";
 		}
 	}
@@ -603,7 +771,7 @@ class Core {
 	public function bypass_canonical_on_pds( $redirect_url, $_requested_url ) {
 		// Avoid unused parameter warning.
 		unset( $_requested_url );
-		if ( get_query_var( self::QUERY_VAR ) ) {
+		if ( $this->pds_ctx || $this->pds_error ) {
 			return false;
 		}
 		return $redirect_url;
@@ -628,105 +796,120 @@ class Core {
 	private function send_security_headers(): void {
 		// Prevent token leakage and clickjacking on PDS requests.
 		header( 'Referrer-Policy: no-referrer', true );
-		header( 'X-Frame-Options: DENY', true );
 		header( 'X-Content-Type-Options: nosniff', true );
 
-		// Build CSP: start with frame-ancestors, merge existing directives if any.
-		$existing_csp = $this->get_existing_csp_header();
-		$strict       = apply_filters( 'pds_strict_csp', false );
-
-		if ( $strict ) {
-			// Strict mode: our full policy takes precedence but we merge frame-ancestors if needed.
-			$csp = "default-src 'self'; frame-ancestors 'none'; script-src 'none'; base-uri 'self'";
-			if ( $existing_csp ) {
-				$csp = $this->merge_csp_policies( $existing_csp, $csp );
+		// Each enforced policy applies independently. Replacing or combining them
+		// could relax a site's existing directives.
+		$framing = false;
+		foreach ( headers_list() as $header ) {
+			if ( 0 === stripos( $header, 'Content-Security-Policy:' )
+				&& preg_match( '/(?:^|[;,])\s*frame-ancestors(?:\s|[;,]|$)/i', substr( $header, strlen( 'Content-Security-Policy:' ) ) ) ) {
+				$framing = true;
+				break;
 			}
-		} elseif ( $existing_csp ) {
-			// Non-strict: only add frame-ancestors if missing; otherwise merge.
-			// If existing policy has frame-ancestors, keep it; otherwise add ours.
-			if ( false === stripos( $existing_csp, 'frame-ancestors' ) ) {
-				$csp = rtrim( $existing_csp, '; ' ) . "; frame-ancestors 'none'";
-			} else {
-				$csp = $existing_csp;
-			}
-		} else {
-			$csp = "frame-ancestors 'none'";
 		}
-
-		header( 'Content-Security-Policy: ' . $csp, true );
+		$policy = array();
+		if ( ! $framing ) {
+			header( 'X-Frame-Options: DENY', true );
+			$policy[] = "frame-ancestors 'none'";
+		}
+		if ( apply_filters( 'pds_strict_csp', false ) ) {
+			$policy[] = "default-src 'self'; script-src 'none'; base-uri 'self'";
+		}
+		if ( $policy ) {
+			header( 'Content-Security-Policy: ' . implode( '; ', $policy ), false );
+		}
 	}
 
 	/**
-	 * Retrieve existing CSP header if set by another plugin/server.
+	 * Recognize an original purge target after changing the pretty or plain route.
 	 *
-	 * @return string Existing CSP or empty.
+	 * @param string $url     Scheduled URL.
+	 * @param int    $post_id Post ID.
+	 * @param string $token   Current token.
+	 * @return bool Whether the URL identifies this particular share.
 	 */
-	private function get_existing_csp_header(): string {
-		if ( function_exists( 'headers_list' ) ) {
-			foreach ( headers_list() as $h ) {
-				if ( 0 === stripos( $h, 'Content-Security-Policy:' ) ) {
-					return trim( substr( $h, strlen( 'Content-Security-Policy:' ) ) );
-				}
-			}
+	private function matches_purge_url( string $url, int $post_id, string $token ): bool {
+		$parts = wp_parse_url( $url );
+		if ( empty( $parts['path'] ) || ( $parts['host'] ?? '' ) !== wp_parse_url( home_url(), PHP_URL_HOST ) ) {
+			return false;
 		}
-		return '';
+		if ( isset( $parts['query'] ) ) {
+			$args = wp_parse_args( $parts['query'] );
+			return ( $args[ self::QUERY_VAR_POST ] ?? null ) === (string) $post_id && ( $args[ self::QUERY_VAR ] ?? null ) === $token;
+		}
+		$suffix = '/' . $post_id . '/' . rawurlencode( $token );
+		return substr( $parts['path'], -strlen( $suffix ) ) === $suffix;
 	}
 
 	/**
-	 * Merge two CSP policies by combining directives.
+	 * Find the original job without scanning unrelated timestamps.
 	 *
-	 * @param string $existing     Existing policy.
-	 * @param string $new_policy   New policy to merge.
-	 * @return string Merged policy.
+	 * @param int    $post_id Post ID.
+	 * @param string $token   Retired token.
+	 * @param string $raw     Current unversioned URL.
+	 * @param int    $expires Stored expiry timestamp.
+	 * @return object|false Scheduled event or false.
 	 */
-	private function merge_csp_policies( string $existing, string $new_policy ): string {
-		$parse = function ( $policy ) {
-			$directives = array();
-			foreach ( explode( ';', $policy ) as $part ) {
-				$part = trim( $part );
-				if ( '' === $part ) {
-					continue;
-				}
-				$tokens             = preg_split( '/\s+/', $part, 2 );
-				$dir                = strtolower( $tokens[0] );
-				$val                = isset( $tokens[1] ) ? $tokens[1] : '';
-				$directives[ $dir ] = $val;
-			}
-			return $directives;
-		};
-
-		$existing_dirs = $parse( $existing );
-		$new_dirs      = $parse( $new_policy );
-
-		// Merge: new overrides existing for same directive.
-		$merged = array_merge( $existing_dirs, $new_dirs );
-
-		$parts = array();
-		foreach ( $merged as $dir => $val ) {
-			$parts[] = '' === $val ? $dir : $dir . ' ' . $val;
+	private function get_purge_event( int $post_id, string $token, string $raw, int $expires ) {
+		$hook  = 'pds_purge_expired_url';
+		$event = wp_get_scheduled_event( $hook, array( $raw, $post_id ), $expires );
+		if ( $event ) {
+			return $event;
 		}
-		return implode( '; ', $parts );
+		// A route change alters the arguments WordPress uses to identify the job.
+		$cron = get_option( 'cron', array() );
+		foreach ( $cron[ $expires ][ $hook ] ?? array() as $job ) {
+			$args = $job['args'];
+			if ( ( $args[1] ?? null ) === $post_id && isset( $args[0] ) && $this->matches_purge_url( $args[0], $post_id, $token ) ) {
+				return wp_get_scheduled_event( $hook, $args, $expires );
+			}
+		}
+		return false;
 	}
 
 	/**
-	 * Unschedule any pending purge event for a post.
+	 * After revocation, retain only a timestamp and fingerprint if cron fails.
+	 *
+	 * @param int   $post_id Post ID.
+	 * @param int   $expires Scheduled time.
+	 * @param array $args    Original event arguments.
+	 * @return bool Whether the event is gone.
+	 */
+	private function cancel_purge( int $post_id, int $expires, array $args ): bool {
+		$hook = 'pds_purge_expired_url';
+		wp_unschedule_event( $expires, $hook, $args );
+		if ( ! wp_get_scheduled_event( $hook, $args, $expires ) ) {
+			return true;
+		}
+		// Never store a second copy of the private URL. Compare the previous
+		// deadline so a retry marker cannot replace a different deadline.
+		if ( ! metadata_exists( 'post', $post_id, self::META_TOKEN ) ) {
+			update_post_meta( $post_id, self::META_EXPIRES, $expires . ':' . hash( 'sha256', $args[0] ), $expires );
+		}
+		return false;
+	}
+
+	/**
+	 * Retry only the failed job, even if the route has since changed.
 	 *
 	 * @param int $post_id Post ID.
+	 * @return bool Whether no matching job remains.
 	 */
-	private function unschedule_purge( int $post_id ): void {
-		$timestamp = wp_next_scheduled( 'pds_purge_expired_url', array( '', $post_id ) );
-		if ( false !== $timestamp ) {
-			wp_unschedule_event( $timestamp, 'pds_purge_expired_url', array( '', $post_id ) );
+	private function retry_purge( int $post_id ): bool {
+		$value = get_post_meta( $post_id, self::META_EXPIRES, true );
+		if ( ! is_string( $value ) || ! preg_match( '/^(\d+):([a-f0-9]{64})$/D', $value, $match ) ) {
+			return true;
 		}
-		// Also try with URL argument (fallback for any variant).
-		$token = get_post_meta( $post_id, self::META_TOKEN, true );
-		if ( $token ) {
-			$url       = $this->build_share_url_raw( $post_id, $token );
-			$timestamp = wp_next_scheduled( 'pds_purge_expired_url', array( $url, $post_id ) );
-			if ( false !== $timestamp ) {
-				wp_unschedule_event( $timestamp, 'pds_purge_expired_url', array( $url, $post_id ) );
+		$time = (int) $match[1];
+		$cron = get_option( 'cron', array() );
+		foreach ( $cron[ $time ]['pds_purge_expired_url'] ?? array() as $job ) {
+			$args = $job['args'];
+			if ( ( $args[1] ?? null ) === $post_id && hash( 'sha256', $args[0] ) === $match[2] ) {
+				return $this->cancel_purge( $post_id, $time, $args );
 			}
 		}
+		return true;
 	}
 
 	/**
@@ -736,16 +919,20 @@ class Core {
 	 * @param int    $post_id Post ID.
 	 */
 	public function scheduled_purge_url( string $url, int $post_id ): void {
-		// Always purge the URL stored with the event. If it still belongs to the
-		// current token, also purge the ?v= variants visitors may hold.
-		$urls  = $url ? array( $url ) : array();
-		$token = get_post_meta( $post_id, self::META_TOKEN, true );
-		if ( $token && ( ! $url || $this->build_share_url_raw( $post_id, (string) $token ) === $url ) ) {
-			$urls = array_merge( $urls, $this->get_share_url_variants( $post_id, (string) $token ) );
+		// A delayed event must never act on a replacement token.
+		if ( ! $url ) {
+			return;
 		}
-		if ( $urls ) {
-			$this->purge_urls( $urls );
+		$urls  = array( $url );
+		$share = $this->read_share( $post_id );
+		if ( $share && $this->matches_purge_url( $url, $post_id, $share['token'] ) ) {
+			$urls = $this->get_share_url_variants( $post_id, $url );
+			$raw  = $this->build_share_url_raw( $post_id, $share['token'] );
+			if ( $raw !== $url ) {
+				$urls = array_merge( $urls, $this->get_share_url_variants( $post_id, $raw ) );
+			}
 		}
+		$this->purge_urls( $urls );
 	}
 
 	/**
@@ -845,41 +1032,13 @@ class Core {
 			return;
 		}
 		$token = get_post_meta( $post->ID, self::META_TOKEN, true );
-		if ( $token ) {
-			$this->disable_share_link( $post->ID );
+		if ( $token && ! $this->disable_share_link( $post->ID )
+			&& get_post_meta( $post->ID, self::META_TOKEN, true ) === $token ) {
+			// Publication has no AJAX caller to retry a failed token deletion.
+			// Invalidate the surviving link even if the post later returns to draft.
+			update_post_meta( $post->ID, self::META_EXPIRES, 1 );
+			$this->purge_share_link( $post->ID );
 		}
-	}
-
-	/**
-	 * Find a post by token using a meta query (unused helper).
-	 *
-	 * @param string $token Token.
-	 * @return \WP_Post|null Post or null.
-	 */
-	private function find_post_by_token( string $token ): ?\WP_Post {
-		// Case-sensitive exact match using BINARY type to avoid collation surprises.
-		$q = new \WP_Query(
-			array(
-				'post_type'      => 'any',
-				'post_status'    => array( 'draft', 'pending', 'future', 'private', 'publish' ),
-				'meta_query'     => array(
-					array(
-						'key'     => self::META_TOKEN,
-						'value'   => $token,
-						'compare' => '=',
-						'type'    => 'BINARY',
-					),
-				),
-				'posts_per_page' => 1,
-				'no_found_rows'  => true,
-				'fields'         => 'all',
-			)
-		);
-
-		if ( $q->have_posts() ) {
-			return $q->posts[0];
-		}
-		return null;
 	}
 
 	/**

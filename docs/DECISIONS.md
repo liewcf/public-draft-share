@@ -1,5 +1,15 @@
 # Decisions
 
+## 2026-12-12
+
+- Only an explicit zero means Never. Missing, invalid and elapsed deadlines deny access. Retire the old token before changing a deadline. If that fails, leave the deadline and purge job intact and report an error. A failed replacement after retirement may leave no active link. This avoids extending access for someone who already has the old link.
+- Store each new token and intended deadline together in a versioned `_pds_token` value. Require agreement with `_pds_expires`. Two editors can otherwise change the lifetime of each other’s links. Keep the public token opaque and read legacy tokens without rewriting them. Rolling back to 1.0.2 makes new links unavailable until the corrected code is restored.
+- On competing inserts, roll back only the row this request added. Check ownership just before WordPress stores the purge event. Recheck the post and stored pair before returning the link. If revocation succeeds but unscheduling fails, keep the timestamp and a fingerprint of that job in `_pds_expires`. A retry can remove the exact event without duplicating its private URL.
+- Apply the site's `pds_can_share_post` decision to viewing existing links and controls in both editors as well as to AJAX changes. The owner chose to keep links private from restricted editors. A valid link still grants read access only for its own post.
+- Require a saved, eligible post for creation. Honor registered custom editorial statuses, password sharing by opt-in and the existing publication opt-out. Keep the original token when a post goes to the trash so restoring it can restore a still-valid link.
+- Preserve existing enforced Content Security Policy headers. Add a separate policy for missing framing protection or opt-in strict mode. Combining directives could weaken a site's restrictions.
+- Use the original timed purge event when a route changes. Never links have no scheduled event, so sites changing routes should clear the old paths during migration. Uninstall clears this plugin's scheduled events and metadata on every site. Deactivation keeps links for reactivation.
+
 ## 2026-10-09
 
 - Removed OpenSpec from the repo (`openspec/`, the `AGENTS.md` managed block, the `.gitattributes` entry). This replaces the 2026-05-15 OpenSpec proposal rule. New rule: security or behavior changes need a dated entry here (what and why) before they are merged; plain bug fixes and small docs/config updates don't. Rationale: one-maintainer plugin; the proposal/spec/archive workflow cost more than it gave. The only spec (`share-link-access`) now lives in `docs/PROJECT_CONTEXT.md` under "Share Link Access Rules".

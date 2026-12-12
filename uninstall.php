@@ -16,31 +16,38 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
  * @return void
  */
 function pds_uninstall_site() {
-	// Remove all Public Draft Share post meta.
-	if ( function_exists( 'delete_post_meta_by_key' ) ) {
-		delete_post_meta_by_key( '_pds_token' );
-		delete_post_meta_by_key( '_pds_expires' );
-		delete_post_meta_by_key( '_pds_versions' );
-	}
-
-	// Remove rewrite version option.
-	if ( function_exists( 'delete_option' ) ) {
-		delete_option( 'pds_rewrite_version' );
-	}
+	// Scheduled arguments contain private links, including links on older routes.
+	wp_unschedule_hook( 'pds_purge_expired_url' );
+	delete_post_meta_by_key( '_pds_token' );
+	delete_post_meta_by_key( '_pds_expires' );
+	delete_post_meta_by_key( '_pds_versions' );
+	delete_option( 'pds_rewrite_version' );
 }
 
 // Handle single site or multisite network uninstall.
-if ( function_exists( 'is_multisite' ) && is_multisite() ) {
-	$site_ids = function_exists( 'get_sites' ) ? get_sites( array( 'fields' => 'ids' ) ) : array();
-	if ( $site_ids ) {
-		foreach ( $site_ids as $site_id ) {
-			switch_to_blog( (int) $site_id );
-			pds_uninstall_site();
-			restore_current_blog();
+if ( is_multisite() ) {
+	$pds_offset = 0;
+	do {
+		$pds_site_ids = get_sites(
+			array(
+				'fields'  => 'ids',
+				'orderby' => 'id',
+				'order'   => 'ASC',
+				'number'  => 100,
+				'offset'  => $pds_offset,
+			)
+		);
+		foreach ( $pds_site_ids as $pds_site_id ) {
+			switch_to_blog( (int) $pds_site_id );
+			try {
+				pds_uninstall_site();
+			} finally {
+				restore_current_blog();
+			}
 		}
-	} else {
-		pds_uninstall_site();
-	}
+		$pds_count   = count( $pds_site_ids );
+		$pds_offset += $pds_count;
+	} while ( 100 === $pds_count );
 } else {
 	pds_uninstall_site();
 }

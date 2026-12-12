@@ -2,7 +2,7 @@
 
 # Public Draft Share
 
-Create secure, shareable links so anyone can view a draft post or page without logging in. Links can expire automatically, be revoked at any time, and send noindex headers to discourage search indexing. Rendering is handled by your active theme; this plugin only controls access and headers.
+Create secure, shareable links so anyone can view a draft post or page without logging in. Links can expire automatically, be revoked at any time, and send noindex headers to discourage search indexing. Your active theme renders each preview.
 
 ## Features
 
@@ -18,7 +18,7 @@ Create secure, shareable links so anyone can view a draft post or page without l
 - WordPress 5.8+
 - PHP 7.4+
 
-Tested up to WordPress 7.1. The plugin was smoke-tested on WordPress 7.0 and 7.1.3 with PHP 8.3 and MySQL 8.4. See `readme.txt` for WordPress.org metadata.
+Tested up to WordPress 7.2. Local tests covered WordPress 7.2 on PHP 7.4, 8.4 and 8.6, and WordPress 7.1.3 on PHP 8.4. See `readme.txt` for WordPress.org metadata.
 
 ## Installation
 
@@ -32,9 +32,9 @@ wp plugin activate public-draft-share
 ## Usage
 
 - Open any draft (or pending/future/private) post in the editor.
-- In the “Public Draft Share” meta box, click “Create Link”.
+- Save your draft. In **Public Draft Share**, choose an expiry period and click **Create Link**. The editor shows the deadline in the site’s timezone.
 - Copy the generated URL and open it in an incognito/logged‑out window.
-- Click “Disable” any time to revoke access immediately.
+- Click **Disable** to revoke access. If WordPress cannot confirm removal, the old link may still work. Reload the editor and retry.
 - Publishing the post for the first time auto‑disables the link and purges caches.
 
 ## How It Works
@@ -44,28 +44,18 @@ wp plugin activate public-draft-share
 - Shapes the main query to load the target post; your theme renders it.
 - Invalid/expired links render a minimal 404‑style page with noindex headers.
 
-### Permalink Structure
+The plugin uses your site’s permalink settings. Treat both pretty and plain links as private. Anyone with a working link can open the preview.
 
-The plugin supports both pretty and plain permalink structures:
+### Upgrading and rolling back
 
-**Pretty Permalinks** (default):
-```
-https://example.com/pds/123/AbCdEfGh12345678
-```
-
-**Plain Permalinks** (fallback):
-```
-https://example.com/index.php?pds_post=123&pds_token=AbCdEfGh12345678
-```
-
-The plugin automatically detects your site's permalink structure and generates the appropriate URL format.
+Existing links keep their deadlines. Newly created links store the token and deadline together. If you roll back to 1.0.2, these newer links return 404 until you restore the updated plugin. Integrations should use `PDS\Core::instance()->get_share_url( $post_id )` to retrieve a link. The raw metadata is internal.
 
 ## Available Filters
 
 ### Expiry Configuration
 
 **`pds_expiry_days_options`**  
-Customize the available expiry day options in the dropdown.
+Supply whole numbers of days. Include zero only if editors should be able to select **Never**.
 
 ```php
 // Example: Add 60-day option and remove 14-day option
@@ -87,17 +77,17 @@ add_filter( 'pds_default_expiry_days', function ( $default ) {
 ### Access Control
 
 **`pds_can_share_post`**  
-Gate who can create/disable share links beyond the default `edit_post` capability.
+The default is `edit_post`. This filter makes the final sharing decision for the post. Returning `false` hides existing links and sharing controls in both editors and blocks creating or disabling links via AJAX.
 
 ```php
 // Example: Only allow admins to share drafts
 add_filter( 'pds_can_share_post', function ( $can, $post_id ) {
-    return current_user_can( 'manage_options' );
+    return $can && current_user_can( 'manage_options' );
 }, 10, 2 );
 ```
 
 **`pds_allow_passworded`**  
-Allow password-protected posts to be shared (disabled by default).
+Allow links for password-protected posts. WordPress still asks visitors for the post password.
 
 ```php
 // Enable sharing of password-protected posts
@@ -114,15 +104,14 @@ Customize the URL route base (default: `pds`).
 add_filter( 'pds_route_base', function ( $base ) {
     return 'preview';
 } );
-// Result: https://example.com/preview/123/token
 ```
 
-**Note:** After changing the route base, flush permalinks via Settings → Permalinks or `wp rewrite flush`.
+Before changing routes, clear cached previews on the old paths, especially for **Never** links. These have no scheduled purge. After changing the route base, save **Settings → Permalinks** or run `wp rewrite flush`.
 
 ### Security
 
 **`pds_strict_csp`**  
-Enable strict Content Security Policy that blocks scripts on shared views.
+Add a Content Security Policy that blocks scripts on shared views. The plugin preserves enforced policies and framing rules already set by PHP. Check the final response if a proxy or CDN changes headers later.
 
 ```php
 // Enable strict CSP to reduce XSS risk
@@ -152,14 +141,7 @@ add_filter( 'pds_aggressive_cache_flush', '__return_true' );
 ## Actions
 
 **`pds_purge_expired_url`**  
-Fires when a scheduled cache purge runs after link expiry.
-
-```php
-// Example: Log when links expire
-add_action( 'pds_purge_expired_url', function ( $url, $post_id ) {
-    error_log( "PDS link expired for post {$post_id}: {$url}" );
-}, 10, 2 );
-```
+Runs when a scheduled purge is due. Its first argument is a private URL. Keep it out of logs, analytics and notifications. Use the second argument for the post ID.
 
 ## Project Structure
 
@@ -167,7 +149,7 @@ add_action( 'pds_purge_expired_url', function ( $url, $post_id ) {
 - `includes/` — PHP classes: `PDS\\Core`, `PDS\\Admin`.
 - `assets/` — Admin CSS/JS and WordPress.org banner/icon assets.
 - `languages/public-draft-share.pot` — Translation template.
-- `uninstall.php` — Cleans plugin meta on uninstall.
+- `uninstall.php` — Removes share data and pending purge events on each site.
 - `phpcs.xml.dist` — WordPress Coding Standards ruleset.
 - `readme.txt` — WordPress.org readme metadata.
 
@@ -198,6 +180,12 @@ wp i18n make-pot . languages/public-draft-share.pot
   - Place the folder in `wp-content/plugins/public-draft-share/`.
   - Activate via WP Admin or `wp plugin activate public-draft-share`.
 
+- Run the regression checks on a disposable WordPress installation with the plugin active and `WP_ENVIRONMENT_TYPE` set to `local`. Run this from the installation root. The checks create a temporary scheduled post, simulate storage errors, exercise purge hooks and delete the fixture. Disconnect external integrations first.
+
+```bash
+PDS_TEST=1 wp eval-file wp-content/plugins/public-draft-share/tests/regression.php
+```
+
 - Package ZIP from a release tag (adjust version as needed). `.gitattributes` `export-ignore` rules keep dev files out, and the `public-draft-share/` prefix makes WordPress install it into the right plugin folder.
 
 ```bash
@@ -213,14 +201,14 @@ git archive --format=zip --prefix=public-draft-share/ -o public-draft-share-1.0.
 
 ## Manual QA Checklist
 
-- Create a draft → click “Create Link” → open link in a logged‑out/incognito window.
+- Save a draft, choose an expiry, click **Create Link** and open the copied link while logged out.
 - Click “Disable” → link should render the plugin’s invalid/expired message.
 - Verify expiry options (1/3/7/14/30 days, Never) behave as expected.
 - Publish the post for the first time → link auto‑disables and caches are purged.
 
 ## Caching & Configuration
 
-The plugin automatically purges common caches (WP Rocket, LiteSpeed, W3 Total Cache, etc.) for shared URLs on create/disable and on save. Expired links also schedule automatic cache purging.
+The plugin asks supported caches to purge a preview when you save, disable or replace its link, or publish the post. It targets the unversioned URL, the current version and up to 20 remembered versions. Timed links also schedule a purge at expiry. Access ends at the deadline even if WP-Cron runs late.
 
 For advanced configuration, see the [Available Filters](#available-filters) section above.
 
@@ -237,7 +225,7 @@ For advanced configuration, see the [Available Filters](#available-filters) sect
 
 ## Uninstall
 
-Running the WordPress uninstall routine removes all plugin post meta and the rewrite version option. See `uninstall.php` for details.
+Uninstall removes share data, scheduled purges and the rewrite setting on each site. Deactivation keeps links for reactivation. See `uninstall.php` for details.
 
 ## License
 

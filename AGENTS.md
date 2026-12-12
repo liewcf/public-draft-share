@@ -5,7 +5,7 @@
 - `includes/`: PHP classes (`PDS\Core`, `PDS\Admin`).
 - `assets/`: Admin CSS/JS and WordPress.org banner/icon assets.
 - `languages/public-draft-share.pot`: Translation template.
-- `uninstall.php`: Cleans plugin meta on uninstall.
+- `uninstall.php`: Removes plugin metadata and scheduled purges on uninstall.
 - `phpcs.xml.dist`: WordPress Coding Standards ruleset.
 - `readme.txt`: WordPress.org readme metadata.
 
@@ -23,8 +23,8 @@
 - **JS/CSS**: 2‑space indent for `.js` (see `.editorconfig`). Admin JS assumes jQuery.
 
 ## Testing Guidelines
-- No automated test suite. Perform manual QA:
-  - Create a draft → “Create Link” → open in a logged‑out/incognito window.
+- On an isolated local WordPress installation, run the opt-in WP-CLI checks in `tests/regression.php` as described in `README.md`. Follow with manual QA.
+  - Save a draft → choose an expiry → “Create Link” → open in a logged‑out/incognito window.
   - “Disable” link returns 404‑style error page.
   - Expiry options (1/3/7/14/30 days, Never) behave as shown.
   - Publishing first time auto‑disables link and purges caches.

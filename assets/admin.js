@@ -4,6 +4,11 @@
     return $.post(PDS.ajaxUrl, Object.assign({ action: action, nonce: PDS.nonce }, data));
   }
 
+  function showRequestError(xhr) {
+    var response = xhr.responseJSON;
+    window.alert((response && response.data && response.data.message) || PDS.i18n.error);
+  }
+
   function closestMetaBox(el) {
     return $(el).closest('#pds_meta');
   }
@@ -50,7 +55,7 @@
       (function(){
         var $s = $('<select/>', { id: 'pds-expiry-' + postId, class: 'pds-expiry' });
         var expiryOptions = PDS.expiryOptions || [1,3,7,14,30,0];
-        var defaultExpiry = PDS.defaultExpiry || 7;
+        var defaultExpiry = Number(PDS.defaultExpiry);
         expiryOptions.forEach(function (d) {
           var label = d ? (d + ' ' + (d === 1 ? (PDS.i18n.day || 'day') : (PDS.i18n.days || 'days'))) : (PDS.i18n.never || 'Never');
           var $opt = $('<option/>', { value: String(d), text: label });
@@ -73,7 +78,7 @@
     var $btn = $(this);
     var $box = closestMetaBox(this);
     var postId = $btn.data('post') || $('#post_ID').val();
-    var days = parseInt(getWrap($box).find('.pds-expiry').val() || 7, 10);
+    var days = getWrap($box).find('.pds-expiry').val();
     setLoading($btn, PDS.i18n.creating);
     post('pds_generate', { post_id: postId, expiry_days: days })
       .done(function (res) {
@@ -83,7 +88,7 @@
           window.alert(PDS.i18n.error);
         }
       })
-      .fail(function () { window.alert(PDS.i18n.error); })
+      .fail(showRequestError)
       .always(function () { clearLoading($btn); });
   });
 
@@ -101,7 +106,7 @@
           window.alert(PDS.i18n.error);
         }
       })
-      .fail(function () { window.alert(PDS.i18n.error); })
+      .fail(showRequestError)
       .always(function () { clearLoading($btn); });
   });
 
@@ -112,35 +117,40 @@
     var $input = getWrap($box).find('input.pds-link');
     if ($input.length) {
       var url = $input.val();
-      var originalText = $btn.text();
-      
+      clearTimeout($btn.data('copyTimer'));
+      $btn.text(PDS.i18n.copy);
+
       // Use modern Clipboard API with fallback
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(url).then(function() {
-          showCopiedFeedback($btn, originalText);
+          showCopiedFeedback($btn);
         }).catch(function() {
-          fallbackCopy($input[0], $btn, originalText);
+          fallbackCopy($input[0], $btn);
         });
       } else {
-        fallbackCopy($input[0], $btn, originalText);
+        fallbackCopy($input[0], $btn);
       }
     }
   });
 
-  function fallbackCopy(inputEl, $btn, originalText) {
+  function fallbackCopy(inputEl, $btn) {
+    inputEl.focus();
     inputEl.select();
     try {
-      document.execCommand('copy');
-      showCopiedFeedback($btn, originalText);
+      if (document.execCommand('copy')) {
+        showCopiedFeedback($btn);
+        return;
+      }
     } catch (e) {
-      // Silent fail
+      // Keep the link selected so the editor can copy it manually.
     }
+    $btn.text(PDS.i18n.manualCopy);
   }
 
-  function showCopiedFeedback($btn, originalText) {
+  function showCopiedFeedback($btn) {
     $btn.text(PDS.i18n.copied || 'Copied!');
-    setTimeout(function() {
-      $btn.text(originalText);
-    }, 1500);
+    $btn.data('copyTimer', setTimeout(function() {
+      $btn.text(PDS.i18n.copy);
+    }, 1500));
   }
 })(jQuery);

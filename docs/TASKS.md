@@ -3,19 +3,21 @@
 ## Current Follow-Ups
 
 - [ ] Optional cache integrations: consider Cloudflare and host-specific purge hooks behind explicit filters.
-- [ ] Optional release validation: verify non-canonical plain-permalink `pds_token` values return the invalid/expired page on a real WordPress site, then check disable/expiry/publish revocation through the configured cache layer if caching is release-critical.
+- [ ] For cache-dependent installations, verify disable, expiry and publish through the configured cache layer. Local tests check purge targets and hook dispatch only.
 - [ ] CI/static-analysis improvements: consider PHPStan with a baseline, Composer cache in CI, and ESLint for `assets/admin.js`.
-- [ ] Add automated tests if behavior grows beyond what manual WordPress QA can safely cover.
+- [ ] Before a release, rerun the WP-CLI regression checks and test the exact release ZIP. Bump versions separately when preparing a release.
 
 ## Manual QA Checklist
 
-- [ ] Create a draft, click "Create Link", and open the generated URL in a logged-out/incognito window.
+- [ ] Save a draft, choose an expiry, click "Create Link", and open the generated URL in a logged-out/incognito window.
 - [ ] Disable the link and confirm it renders the invalid/expired 404-style page.
 - [ ] Verify expiry options: 1, 3, 7, 14, 30 days, and Never.
 - [ ] Publish a post for the first time and confirm the link auto-disables and cache purge hooks run.
 - [ ] When routing changes, check both pretty permalinks and plain permalink fallback.
 
 ## Recently Completed / Historical
+
+- [x] 2026-12-12 fixed the audit findings in the working copy. Verified link storage, privacy headers, permissions, both editors, cache targets, 101-site cleanup and performance. Updated `Tested up to` to 7.2. Release preparation remains separate.
 
 - [x] 2026-10-09 released 1.0.2: tag `v1.0.2`, GitHub release with `public-draft-share-1.0.2.zip` (SHA256 `75f592f2…5f1741`, installed and smoke-tested on WP 7.1.3 before tagging); OpenSpec change archived into `openspec/specs/share-link-access/`.
 

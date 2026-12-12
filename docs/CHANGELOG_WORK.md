@@ -1,5 +1,13 @@
 # Work Changelog
 
+## 2026-12-12 (unreleased fixes and WordPress 7.2 verification)
+
+- Fixed share creation, replacement and revocation when metadata writes fail or overlap. New tokens bind to their deadline. Existing valid links work without migration. A rollback to 1.0.2 temporarily disables links created with the corrected code.
+- Preserved privacy headers and site policies, corrected expiry validation and display, and honored sharing restrictions in both editors. Fixed copy feedback, custom editorial previews, timed purge cleanup after route changes and multisite uninstall. Updated both readmes, the translation template, the test instructions and project memory.
+- Added 19 opt-in WP-CLI checks in `tests/regression.php`. Thirteen failed on 1.0.2. All passed on the corrected copy across seven WordPress/PHP combinations. The 105 HTTP checks and both editors passed on WordPress 7.2 with PHP 7.4, 8.4 and 8.6 and WordPress 7.1.3 with PHP 8.4. Checked privacy headers on 5.8, 6.0 and 6.1, 14 concurrent scenarios, and uninstall on all 101 sites of a disposable network.
+- Compared 5,540 local measurements on WordPress 7.2 and PHP 8.4. Ordinary requests kept the same query counts. A timed replacement used two extra queries to verify state. Large timed queues still add WP-Cron overhead. Cache checks covered hook dispatch and targets. External cache eviction and the next release ZIP remain untested.
+- Updated `Tested up to` to 7.2. Version identifiers and dependencies are unchanged. No release was made.
+
 ## 2026-10-09 (remove OpenSpec)
 
 - Moved the `share-link-access` requirements into `docs/PROJECT_CONTEXT.md` ("Share Link Access Rules"), then deleted `openspec/` (7 files; recoverable from commit `ef29236`).

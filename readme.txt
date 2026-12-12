@@ -1,15 +1,14 @@
 === Public Draft Share ===
 Contributors: liewcf
-Tags: preview, share, draft, link, private, token
+Tags: preview, share, draft, link, private
 Requires at least: 5.8
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
 Stable tag: 1.0.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
 Create secure, shareable links for viewing draft posts and pages without logging in.
-Rendering is done by your active theme; this plugin only controls access and headers.
 
 == Description ==
 
@@ -27,18 +26,19 @@ Features:
 
 1. Upload the plugin folder to `/wp-content/plugins/public-draft-share/`.
 2. Activate the plugin through the “Plugins” screen in WordPress.
-3. Edit any draft post/page → find the “Public Draft Share” meta box → click “Create Link”.
+3. Save a draft post or page. In Public Draft Share, choose an expiry period and click “Create Link”.
+4. Copy the link and share it privately. The deadline uses your site’s timezone.
 
 == Frequently Asked Questions ==
 
 = Can I revoke a link? =
-Yes. Click “Disable” in the meta box to immediately revoke access.
+Yes. Click “Disable” in the meta box. If WordPress cannot confirm removal, the link may still work. Reload the editor and try again.
 
 = Does this affect SEO? =
 The shared page sends `X-Robots-Tag: noindex, nofollow` headers to discourage indexing. Your theme renders the content.
 
 = What happens on uninstall? =
-All link tokens and expiry metadata are removed from the database.
+Uninstall removes the plugin’s tokens, expiry dates, version history, scheduled purges and rewrite setting on every site. Deactivation keeps links for later reactivation.
 
 == Screenshots ==
 1. Meta box with create/disable controls
@@ -49,7 +49,7 @@ All link tokens and expiry metadata are removed from the database.
 * Fix: Visitors with a valid share link now pass read-permission checks for the shared post, so themes and plugins that call `current_user_can( 'read_post' )` show it correctly.
 * Fix: Share links stop working when the post is moved to the trash, and work again if it is restored.
 * Fix: A custom `pds_route_base` no longer triggers a rewrite flush on every admin page load; slashes around the base are now trimmed.
-* Fix: Disabling, regenerating, expiring, saving, and publishing now purge every cached version of the share URL, including older `?v=` versions.
+* Fix: Disabling, regenerating, expiring, saving, and publishing now request cache purges for the original URL, the current version and up to 20 earlier versions.
 * Dev: Tested up to WordPress 7.1. Updated dev lint tooling and regenerated the translation template.
 
 = 1.0.1 =
